@@ -57,7 +57,7 @@ if not firebase_initialized:
 db_service = DatabaseService(db)
 
 # Authentication Middleware Decorator
-DISABLE_AUTH = True
+DISABLE_AUTH = False
 
 def require_auth(f):
     @wraps(f)

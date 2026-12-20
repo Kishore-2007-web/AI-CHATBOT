@@ -11,7 +11,7 @@ import { fetchUserConversations, createNewConversation } from "./conversations.j
 import { fetchMemorySettings } from "./memory.js";
 
 let currentUser = null;
-const DISABLE_AUTH = true;
+const DISABLE_AUTH = false;
 
 // Auth Modal & UI elements
 const authModal = document.getElementById("auth-modal");
