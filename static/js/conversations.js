@@ -1,8 +1,67 @@
-import { getAuthToken } from "./auth.js";
+import { getAuthToken, getCurrentUser } from "./auth.js";
 import { loadConversationMessages, resetChatToWelcome } from "./script.js";
 
 let activeConversationId = null;
 let conversationsCache = [];
+
+function getStorageKey() {
+    const user = getCurrentUser();
+    const uid = user && user.uid ? user.uid : "guest";
+    return `kisa_chat_history_${uid}`;
+}
+
+export function loadLocalConversations() {
+    try {
+        const raw = localStorage.getItem(getStorageKey());
+        return raw ? JSON.parse(raw) : [];
+    } catch (e) {
+        console.warn("Failed to read localStorage history:", e);
+        return [];
+    }
+}
+
+export function saveLocalConversations(convs) {
+    try {
+        localStorage.setItem(getStorageKey(), JSON.stringify(convs));
+    } catch (e) {
+        console.warn("Failed to save localStorage history:", e);
+    }
+}
+
+export function getLocalMessages(convId) {
+    const convs = loadLocalConversations();
+    const conv = convs.find(c => c.id === convId);
+    return conv && Array.isArray(conv.messages) ? conv.messages : [];
+}
+
+export function saveLocalChatTurn(convId, title, userMsg, botMsg) {
+    const convs = loadLocalConversations();
+    const now = new Date().toISOString();
+    let conv = convs.find(c => c.id === convId);
+
+    if (!conv) {
+        conv = {
+            id: convId,
+            title: title && title !== "New Conversation" ? title : (userMsg.content.slice(0, 40) || "New Conversation"),
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        };
+        convs.unshift(conv);
+    } else {
+        conv.updatedAt = now;
+        if (title && title !== "New Conversation") {
+            conv.title = title;
+        }
+    }
+
+    if (userMsg) conv.messages.push(userMsg);
+    if (botMsg) conv.messages.push(botMsg);
+
+    // Move updated conversation to top
+    const reordered = [conv, ...convs.filter(c => c.id !== convId)];
+    saveLocalConversations(reordered);
+}
 
 export function getActiveConversationId() {
     return activeConversationId;
@@ -13,25 +72,31 @@ export function setActiveConversationId(id) {
 }
 
 export async function fetchUserConversations() {
+    const localConvs = loadLocalConversations();
     const token = await getAuthToken();
-    if (!token) return [];
 
-    try {
-        const response = await fetch("/api/conversations", {
-            headers: {
-                "Authorization": `Bearer ${token}`
+    if (token) {
+        try {
+            const response = await fetch("/api/conversations", {
+                headers: {
+                    "Authorization": `Bearer ${token}`
+                }
+            });
+            if (response.ok) {
+                const data = await response.json();
+                const remoteConvs = data.conversations || [];
+                conversationsCache = remoteConvs.length > 0 ? remoteConvs : localConvs;
+                renderConversationsList(conversationsCache);
+                return conversationsCache;
             }
-        });
-        if (response.ok) {
-            const data = await response.json();
-            conversationsCache = data.conversations || [];
-            renderConversationsList(conversationsCache);
-            return conversationsCache;
+        } catch (error) {
+            console.error("Failed to fetch conversations:", error);
         }
-    } catch (error) {
-        console.error("Failed to fetch conversations:", error);
     }
-    return [];
+
+    conversationsCache = localConvs;
+    renderConversationsList(conversationsCache);
+    return conversationsCache;
 }
 
 export function groupConversationsByDate(conversations) {
@@ -155,54 +220,65 @@ async function handleRenameConversation(convId, currentTitle) {
     const newTitle = prompt("Enter new conversation title:", currentTitle);
     if (!newTitle || newTitle.trim() === "" || newTitle.trim() === currentTitle) return;
 
+    const trimmedTitle = newTitle.trim();
+
+    // Update localStorage history
+    const localConvs = loadLocalConversations();
+    const target = localConvs.find(c => c.id === convId);
+    if (target) {
+        target.title = trimmedTitle;
+        target.updatedAt = new Date().toISOString();
+        saveLocalConversations(localConvs);
+    }
+
     const token = await getAuthToken();
-    if (!token) return;
-
-    try {
-        const response = await fetch(`/api/conversations/${convId}`, {
-            method: "PATCH",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${token}`
-            },
-            body: JSON.stringify({ title: newTitle.trim() })
-        });
-
-        if (response.ok) {
-            fetchUserConversations();
-            if (activeConversationId === convId) {
-                const titleDisplay = document.getElementById("chat-title-display");
-                if (titleDisplay) titleDisplay.textContent = newTitle.trim();
-            }
+    if (token) {
+        try {
+            await fetch(`/api/conversations/${convId}`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ title: trimmedTitle })
+            });
+        } catch (error) {
+            console.error("Error renaming conversation:", error);
         }
-    } catch (error) {
-        console.error("Error renaming conversation:", error);
+    }
+
+    fetchUserConversations();
+    if (activeConversationId === convId) {
+        const titleDisplay = document.getElementById("chat-title-display");
+        if (titleDisplay) titleDisplay.textContent = trimmedTitle;
     }
 }
 
 async function handleDeleteConversation(convId) {
     if (!confirm("Are you sure you want to delete this conversation?")) return;
 
+    // Delete from localStorage history
+    const localConvs = loadLocalConversations().filter(c => c.id !== convId);
+    saveLocalConversations(localConvs);
+
     const token = await getAuthToken();
-    if (!token) return;
-
-    try {
-        const response = await fetch(`/api/conversations/${convId}`, {
-            method: "DELETE",
-            headers: {
-                "Authorization": `Bearer ${token}`
-            }
-        });
-
-        if (response.ok) {
-            if (activeConversationId === convId) {
-                createNewConversation();
-            }
-            fetchUserConversations();
+    if (token) {
+        try {
+            await fetch(`/api/conversations/${convId}`, {
+                method: "DELETE",
+                headers: {
+                    "Authorization": `Bearer ${token}`
+                }
+            });
+        } catch (error) {
+            console.error("Error deleting conversation:", error);
         }
-    } catch (error) {
-        console.error("Error deleting conversation:", error);
     }
+
+    if (activeConversationId === convId) {
+        createNewConversation();
+    }
+    fetchUserConversations();
 }
 
 function filterConversations(query) {

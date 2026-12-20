@@ -1,5 +1,5 @@
 import { getAuthToken } from "./auth.js";
-import { getActiveConversationId, setActiveConversationId, fetchUserConversations } from "./conversations.js";
+import { getActiveConversationId, setActiveConversationId, fetchUserConversations, getLocalMessages, saveLocalChatTurn } from "./conversations.js";
 
 const input = document.getElementById("user-input");
 const sendBtn = document.getElementById("send-btn");
@@ -57,33 +57,41 @@ export function resetChatToWelcome() {
 }
 
 export async function loadConversationMessages(convId) {
+    if (!convId) return;
+    let messages = [];
+
     const token = await getAuthToken();
-    if (!token || !convId) return;
+    if (token) {
+        try {
+            const response = await fetch(`/api/conversations/${convId}/messages`, {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
 
-    try {
-        const response = await fetch(`/api/conversations/${convId}/messages`, {
-            headers: { "Authorization": `Bearer ${token}` }
-        });
-
-        if (response.ok) {
-            const data = await response.json();
-            const messages = data.messages || [];
-
-            chatBox.innerHTML = "";
-            if (messages.length > 0) {
-                if (welcomeScreen) welcomeScreen.classList.add("hidden");
-                chatBox.classList.remove("hidden");
-
-                messages.forEach(msg => {
-                    renderMessageElement(msg.content, msg.role, msg.id);
-                });
-                chatBox.scrollTop = chatBox.scrollHeight;
-            } else {
-                resetChatToWelcome();
+            if (response.ok) {
+                const data = await response.json();
+                messages = data.messages || [];
             }
+        } catch (error) {
+            console.error("Error loading conversation messages:", error);
         }
-    } catch (error) {
-        console.error("Error loading conversation messages:", error);
+    }
+
+    // Fall back to browser localStorage if backend has no messages (e.g., Firestore not connected)
+    if (messages.length === 0) {
+        messages = getLocalMessages(convId);
+    }
+
+    chatBox.innerHTML = "";
+    if (messages.length > 0) {
+        if (welcomeScreen) welcomeScreen.classList.add("hidden");
+        chatBox.classList.remove("hidden");
+
+        messages.forEach(msg => {
+            renderMessageElement(msg.content, msg.role, msg.id);
+        });
+        chatBox.scrollTop = chatBox.scrollHeight;
+    } else {
+        resetChatToWelcome();
     }
 }
 
@@ -186,10 +194,18 @@ async function sendMessage(overrideText = null) {
         loadingWrapper.remove();
 
         if (response.ok) {
-            // Update active conversation ID if newly created
-            if (!activeConvId && data.conversation_id) {
-                setActiveConversationId(data.conversation_id);
+            const convId = activeConvId || data.conversation_id || `local-${Date.now()}`;
+            if (!activeConvId) {
+                setActiveConversationId(convId);
             }
+
+            // Persist chat turn in browser localStorage
+            saveLocalChatTurn(
+                convId,
+                data.title,
+                { id: data.user_message_id || `u-${Date.now()}`, role: "user", content: message },
+                { id: data.bot_message_id || `a-${Date.now()}`, role: "assistant", content: data.reply }
+            );
 
             renderMessageElement(data.reply, "assistant", data.bot_message_id);
             fetchUserConversations();
