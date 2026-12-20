@@ -11,6 +11,7 @@ import { fetchUserConversations, createNewConversation } from "./conversations.j
 import { fetchMemorySettings } from "./memory.js";
 
 let currentUser = null;
+const DISABLE_AUTH = true;
 
 // Auth Modal & UI elements
 const authModal = document.getElementById("auth-modal");
@@ -129,47 +130,62 @@ if (logoutBtn) {
 }
 
 // Auth State Observer
-onAuthStateChanged(auth, (user) => {
-    currentUser = user;
-
-    if (user) {
-        // User is logged in
-        if (authModal) authModal.classList.add("hidden");
-        if (userProfileBar) userProfileBar.classList.remove("hidden");
-        if (userEmailDisplay) userEmailDisplay.textContent = user.email || user.displayName || "Google User";
-
-        // Enable chat inputs
-        if (userInput) {
-            userInput.disabled = false;
-            userInput.placeholder = "Message Kisa...";
-        }
-        if (sendBtn) sendBtn.disabled = false;
-
-        // Fetch conversations & memory settings for authenticated user
-        fetchUserConversations();
-        fetchMemorySettings();
-
-        console.log("[Auth] User logged in:", user.email);
-    } else {
-        // User is logged out
-        if (authModal) authModal.classList.remove("hidden");
-        if (userProfileBar) userProfileBar.classList.add("hidden");
-        if (userEmailDisplay) userEmailDisplay.textContent = "";
-
-        // Disable chat inputs
-        if (userInput) {
-            userInput.disabled = true;
-            userInput.placeholder = "Please sign in to chat...";
-        }
-        if (sendBtn) sendBtn.disabled = true;
-
-        createNewConversation();
-        console.log("[Auth] User logged out.");
+if (DISABLE_AUTH) {
+    currentUser = { uid: "dev-user-id", email: "dev@local.com" };
+    if (authModal) authModal.classList.add("hidden");
+    if (userProfileBar) userProfileBar.classList.add("hidden");
+    if (userInput) {
+        userInput.disabled = false;
+        userInput.placeholder = "Message Kisa...";
     }
-});
+    if (sendBtn) sendBtn.disabled = false;
+    fetchUserConversations();
+    fetchMemorySettings();
+    console.log("[Auth] Sign-in disabled (local dev mode).");
+} else {
+    onAuthStateChanged(auth, (user) => {
+        currentUser = user;
+
+        if (user) {
+            // User is logged in
+            if (authModal) authModal.classList.add("hidden");
+            if (userProfileBar) userProfileBar.classList.remove("hidden");
+            if (userEmailDisplay) userEmailDisplay.textContent = user.email || user.displayName || "Google User";
+
+            // Enable chat inputs
+            if (userInput) {
+                userInput.disabled = false;
+                userInput.placeholder = "Message Kisa...";
+            }
+            if (sendBtn) sendBtn.disabled = false;
+
+            // Fetch conversations & memory settings for authenticated user
+            fetchUserConversations();
+            fetchMemorySettings();
+
+            console.log("[Auth] User logged in:", user.email);
+        } else {
+            // User is logged out
+            if (authModal) authModal.classList.remove("hidden");
+            if (userProfileBar) userProfileBar.classList.add("hidden");
+            if (userEmailDisplay) userEmailDisplay.textContent = "";
+
+            // Disable chat inputs
+            if (userInput) {
+                userInput.disabled = true;
+                userInput.placeholder = "Please sign in to chat...";
+            }
+            if (sendBtn) sendBtn.disabled = true;
+
+            createNewConversation();
+            console.log("[Auth] User logged out.");
+        }
+    });
+}
 
 // Helper: Get JWT ID Token for API requests
 export async function getAuthToken() {
+    if (DISABLE_AUTH) return "dev-token";
     if (!currentUser) return null;
     try {
         return await currentUser.getIdToken();
